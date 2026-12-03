@@ -125,6 +125,43 @@ class _AdminPageState extends State<AdminPage> {
     }
   }
 
+  Future<void> _deleteUser(AdminUserItem u) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text('Delete User Account', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: Text(
+          'Permanently delete @${u.username} (${u.firstName} ${u.lastName}) and all of their screenings?\n\n'
+          'This cannot be undone. If you only want to block sign-in while keeping records, cancel and turn off the active switch instead.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.of(ctx).danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete permanently'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _togglingUserId = u.userId);
+    try {
+      await _service.deleteUser(u.userId);
+      _snack('Deleted @${u.username}.');
+      await _load();
+    } catch (e) {
+      _snack(e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _togglingUserId = null);
+    }
+  }
+
   Future<void> _activateModel(AdminModelItem m) async {
     setState(() => _activatingModelId = m.modelId);
     try {
@@ -346,6 +383,7 @@ class _AdminPageState extends State<AdminPage> {
                                   togglingUserId: _togglingUserId,
                                   onToggleActive: _toggleUser,
                                   onChangeRole: _changeRole,
+                                  onDeleteUser: _deleteUser,
                                 ),
                                 const SizedBox(height: 14),
                                 _AuditCard(logs: overview.auditLogs),
@@ -356,6 +394,7 @@ class _AdminPageState extends State<AdminPage> {
                                   togglingUserId: _togglingUserId,
                                   onToggleActive: _toggleUser,
                                   onChangeRole: _changeRole,
+                                  onDeleteUser: _deleteUser,
                                 ),
                               ] else if (_section == 'scans') ...[
                                 _ModelsCard(
@@ -463,6 +502,7 @@ class _UsersCard extends StatelessWidget {
   final int? togglingUserId;
   final ValueChanged<AdminUserItem> onToggleActive;
   final void Function(AdminUserItem, String) onChangeRole;
+  final ValueChanged<AdminUserItem> onDeleteUser;
 
   const _UsersCard({
     required this.users,
@@ -470,6 +510,7 @@ class _UsersCard extends StatelessWidget {
     required this.togglingUserId,
     required this.onToggleActive,
     required this.onChangeRole,
+    required this.onDeleteUser,
   });
 
   @override
@@ -551,6 +592,17 @@ class _UsersCard extends StatelessWidget {
                     onChanged: togglingUserId == users[i].userId
                         ? null
                         : (_) => onToggleActive(users[i]),
+                  ),
+                  Semantics(
+                    button: true,
+                    label: 'Delete account ${users[i].username}',
+                    child: IconButton(
+                      tooltip: 'Delete account',
+                      icon: Icon(Icons.delete_outline_rounded, color: p.danger, size: 20),
+                      onPressed: togglingUserId == users[i].userId
+                          ? null
+                          : () => onDeleteUser(users[i]),
+                    ),
                   ),
                 ],
               ],

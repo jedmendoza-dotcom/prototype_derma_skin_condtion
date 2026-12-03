@@ -17,6 +17,7 @@ This guide covers deploying the full **Flutter Web -> FastAPI -> PostgreSQL** st
    7. `database/dermascreen_migration_06_google_auth.sql`
    8. `database/dermascreen_migration_07_complete_system.sql`
    9. `database/dermascreen_migration_08_otp_and_profile.sql`
+   10. `database/dermascreen_migration_09_admin_delete_user.sql`
 3. Verify RLS enforcement by running `database/dermascreen_security_test.sql`.
 
 ---

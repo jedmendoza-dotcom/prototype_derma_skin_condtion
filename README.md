@@ -40,7 +40,7 @@ PostgreSQL Database (skin_classification_schema)
 |---|---|
 | **Patient** | Browse searchable Skin Conditions Atlas (`GET /conditions`), view emergency red flags, register with Gmail OTP + CAPTCHA, sign in with lockout protection, submit 2-step photo + symptom screenings (`/scans`), view ranked AI + rule predictions, guidance, PH dermatology clinics, submit feedback, and track/export/delete personal history (`/history`). |
 | **Medical Reviewer** | Access clinical review queue (`/reviews`), inspect patient screenings and predictions, submit clinical confirmation/adjustment notes, and track completed reviews. |
-| **Administrator** | View system metrics & prediction breakdowns (`/admin/overview`), create/enable/disable/change roles of staff & patient accounts, create & edit Skin Conditions (`GET/POST/PATCH /admin/conditions`), activate/switch ML model versions (`/admin/models`), inspect security audit & login attempt logs, and view de-identified monthly reports via `v_condition_stats` (`/admin/reports`). |
+| **Administrator** | View system metrics & prediction breakdowns (`/admin/overview`), create/enable/disable/change roles/delete staff & patient accounts (`DELETE /admin/users/{id}`), create & edit Skin Conditions (`GET/POST/PATCH /admin/conditions`), activate/switch ML model versions (`/admin/models`), inspect security audit & login attempt logs, and view de-identified monthly reports via `v_condition_stats` (`/admin/reports`). |
 
 ---
 
@@ -65,6 +65,7 @@ Apply the schema, security setup, seed, and migrations in order:
 7. `database/dermascreen_migration_06_google_auth.sql`
 8. `database/dermascreen_migration_07_complete_system.sql`
 9. `database/dermascreen_migration_08_otp_and_profile.sql`
+10. `database/dermascreen_migration_09_admin_delete_user.sql`
 
 ### 2. Backend (FastAPI)
 ```bash

@@ -336,6 +336,23 @@ class AdminService {
     }
   }
 
+  /// Permanently deletes another user account (blocked for self or reviewers with signed reviews).
+  Future<void> deleteUser(int userId) async {
+    final token = await getToken();
+    if (token == null) {
+      throw Exception('Session expired. Please sign in again.');
+    }
+    final res = await http
+        .delete(
+          Uri.parse('$baseUrl/admin/users/$userId'),
+          headers: {'Authorization': 'Bearer $token'},
+        )
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) {
+      throw Exception(_extractError(res, 'Could not delete account (${res.statusCode}).'));
+    }
+  }
+
   Future<void> createUser({
     required String firstName,
     required String lastName,

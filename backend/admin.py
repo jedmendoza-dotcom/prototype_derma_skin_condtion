@@ -3,6 +3,9 @@
 Every query runs inside db_for(user_id, role) (or db_report_reader for aggregated
 statistics), so PostgreSQL Row-Level Security enforces administrator-only access.
 """
+import json
+import os
+from pathlib import Path
 from typing import Literal
 
 import psycopg
@@ -201,6 +204,62 @@ def make_router(current_user) -> APIRouter:
                 (user["user_id"], target_user_id, f'{{"role":"{row[1]}"}}', ip),
             )
         return {"user_id": row[0], "role": row[1]}
+
+    @router.delete("/users/{target_user_id}")
+    def delete_user(
+        target_user_id: int,
+        request: Request,
+        user: dict = Depends(current_user),
+    ):
+        _require_admin(user)
+        if target_user_id == user["user_id"]:
+            raise HTTPException(status_code=400, detail="You cannot delete your own admin account.")
+
+        file_paths: list[str] = []
+        try:
+            with db_for(user["user_id"], user["role"]) as conn:
+                target_row = conn.execute(
+                    f"SELECT username, avatar_path FROM {S}.users WHERE user_id = %s",
+                    (target_user_id,),
+                ).fetchone()
+                if not target_row:
+                    raise HTTPException(status_code=404, detail="User not found.")
+                uname, avatar_path = target_row[0], target_row[1]
+                if avatar_path:
+                    file_paths.append(avatar_path)
+
+                scan_rows = conn.execute(
+                    f"SELECT image_path FROM {S}.scan_records WHERE user_id = %s",
+                    (target_user_id,),
+                ).fetchall()
+                file_paths.extend(r[0] for r in scan_rows if r[0])
+
+                deleted = conn.execute(
+                    f"DELETE FROM {S}.users WHERE user_id = %s RETURNING user_id",
+                    (target_user_id,),
+                ).fetchone()
+                if not deleted:
+                    raise HTTPException(status_code=404, detail="User not found.")
+
+                ip = request.client.host if request.client else None
+                conn.execute(
+                    f"INSERT INTO {S}.audit_logs (user_id, action, entity, entity_id, details, ip_address) "
+                    "VALUES (%s, 'admin.user_deleted', 'user', %s, %s::jsonb, %s::inet)",
+                    (user["user_id"], target_user_id, json.dumps({"username": uname}), ip),
+                )
+        except psycopg.errors.ForeignKeyViolation:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot permanently delete a reviewer with existing clinical reviews. Disable the account instead.",
+            )
+
+        upload_root = Path(os.environ.get("UPLOAD_DIR", "uploads")).resolve()
+        for rel in file_paths:
+            candidate = (upload_root / rel).resolve()
+            if candidate.is_relative_to(upload_root):
+                candidate.unlink(missing_ok=True)
+
+        return {"deleted": True, "user_id": target_user_id, "username": uname}
 
     @router.get("/scans")
     def list_all_scans(
