@@ -12,9 +12,11 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
+import auth_store
+import otp_store
 import security
 from db import db_for, db_report_reader
-from schemas import RegisterIn
+from schemas import RegisterIn, RegisterOtpVerifyIn, validate_email_format
 
 S = "skin_classification_schema"
 
@@ -29,6 +31,16 @@ class UserRoleIn(BaseModel):
 
 class AdminCreateUserIn(RegisterIn):
     role: Literal["patient", "medical_reviewer", "administrator"] = "medical_reviewer"
+
+
+class AdminStaffOtpRequestIn(BaseModel):
+    email: str
+    first_name: str = ""
+
+    @field_validator("email")
+    @classmethod
+    def _email_req(cls, v: str) -> str:
+        return validate_email_format(v)
 
 
 class ConditionUpsertIn(BaseModel):
@@ -122,6 +134,58 @@ def make_router(current_user) -> APIRouter:
             ],
         }
 
+    @router.post("/users/request-otp")
+    def request_staff_otp(
+        body: AdminStaffOtpRequestIn,
+        request: Request,
+        user: dict = Depends(current_user),
+    ):
+        _require_admin(user)
+        ip = request.client.host if request.client else None
+        with db_for(user["user_id"], user["role"]) as conn:
+            if auth_store.find_user_by_email(conn, body.email):
+                raise HTTPException(status_code=409, detail="That Gmail/email is already registered.")
+            out = otp_store.issue_and_send_registration_otp(
+                conn,
+                email=body.email,
+                first_name=body.first_name.strip(),
+            )
+            conn.execute(
+                f"INSERT INTO {S}.audit_logs (user_id, action, entity, ip_address) "
+                "VALUES (%s, 'admin.user_otp_sent', 'user', %s::inet)",
+                (user["user_id"], ip),
+            )
+        return out
+
+    @router.post("/users/verify-otp")
+    def verify_staff_otp(
+        body: RegisterOtpVerifyIn,
+        request: Request,
+        user: dict = Depends(current_user),
+    ):
+        _require_admin(user)
+        ip = request.client.host if request.client else None
+        with db_for(user["user_id"], user["role"]) as conn:
+            res = otp_store.verify_otp(conn, email=body.email, purpose="register", code=body.code)
+            if not res["ok"]:
+                conn.execute(
+                    f"INSERT INTO {S}.audit_logs (user_id, action, entity, ip_address) "
+                    "VALUES (%s, 'admin.user_otp_failed', 'user', %s::inet)",
+                    (user["user_id"], ip),
+                )
+                raise HTTPException(status_code=400, detail=otp_store.otp_error_detail(res))
+            token = otp_store.make_verified_token(
+                email=body.email,
+                purpose="register",
+                otp_id=res.get("otp_id"),
+            )
+            conn.execute(
+                f"INSERT INTO {S}.audit_logs (user_id, action, entity, ip_address) "
+                "VALUES (%s, 'admin.user_otp_verified', 'user', %s::inet)",
+                (user["user_id"], ip),
+            )
+        return {"verified": True, "otp_token": token}
+
     @router.post("/users", status_code=201)
     def create_staff_or_user(
         body: AdminCreateUserIn,
@@ -129,16 +193,28 @@ def make_router(current_user) -> APIRouter:
         user: dict = Depends(current_user),
     ):
         _require_admin(user)
+        if otp_store.require_email_otp():
+            if not body.email:
+                raise HTTPException(
+                    status_code=422,
+                    detail=[{"loc": ["body", "email"], "msg": "Gmail address is required", "type": "value_error"}],
+                )
+            if not otp_store.verify_verified_token(body.otp_token, email=body.email, purpose="register"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Verify the Gmail OTP code first before creating this account.",
+                )
+
         pw_hash = security.hash_password(body.password)
         try:
             with db_for(user["user_id"], user["role"]) as conn:
                 row = conn.execute(
                     f"INSERT INTO {S}.users "
-                    "(first_name, last_name, middle_name, contact_number, age, username, password_hash, role) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s::skin_classification_schema.user_role) "
+                    "(first_name, last_name, middle_name, contact_number, age, email, username, password_hash, role) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::skin_classification_schema.user_role) "
                     "RETURNING user_id, username, role::text",
                     (body.first_name, body.last_name, body.middle_name, body.contact_number,
-                     body.age, body.username, pw_hash, body.role),
+                     body.age, body.email, body.username, pw_hash, body.role),
                 ).fetchone()
                 ip = request.client.host if request.client else None
                 conn.execute(
@@ -146,7 +222,10 @@ def make_router(current_user) -> APIRouter:
                     "VALUES (%s, 'admin.user_created', 'user', %s, %s::inet)",
                     (user["user_id"], row[0], ip),
                 )
-        except psycopg.errors.UniqueViolation:
+        except psycopg.errors.UniqueViolation as exc:
+            cname = (exc.diag.constraint_name or "").lower() if exc.diag else ""
+            if "email" in cname:
+                raise HTTPException(status_code=409, detail="That Gmail/email is already registered.")
             raise HTTPException(status_code=409, detail="That username is already taken.")
         return {"user_id": row[0], "username": row[1], "role": row[2]}
 

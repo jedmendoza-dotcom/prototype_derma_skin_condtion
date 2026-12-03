@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
@@ -934,30 +936,127 @@ class _CreateStaffDialogState extends State<_CreateStaffDialog> {
   final _middle = TextEditingController();
   final _contact = TextEditingController();
   final _age = TextEditingController(text: '30');
+  final _email = TextEditingController();
   final _user = TextEditingController();
   final _pw = TextEditingController();
+  final _otp = TextEditingController();
   String _role = 'medical_reviewer';
   bool _saving = false;
+  bool _otpStep = false;
+  String? _maskedEmail;
+  String? _devCode;
+  String? _info;
   String? _error;
+  int _cooldown = 0;
+  int _resendsLeft = 3;
+  Timer? _timer;
 
   @override
   void dispose() {
+    _timer?.cancel();
     _first.dispose();
     _last.dispose();
     _middle.dispose();
     _contact.dispose();
     _age.dispose();
+    _email.dispose();
     _user.dispose();
     _pw.dispose();
+    _otp.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  void _startCooldown(int seconds) {
+    _timer?.cancel();
+    setState(() => _cooldown = seconds);
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_cooldown <= 1) {
+        t.cancel();
+        setState(() => _cooldown = 0);
+      } else {
+        setState(() => _cooldown--);
+      }
+    });
+  }
+
+  Future<void> _requestOtp() async {
     if (!(_key.currentState?.validate() ?? false)) return;
     setState(() {
       _saving = true;
       _error = null;
+      _info = null;
     });
+    final res = await widget.service.requestStaffOtp(
+      email: _email.text.trim().toLowerCase(),
+      firstName: _first.text.trim(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      if (res.ok) {
+        _otpStep = true;
+        _maskedEmail = res.maskedEmail ?? _email.text.trim();
+        _resendsLeft = res.resendsLeft;
+        _devCode = res.devCode;
+        _info = 'Enter the 6-digit verification code sent to $_maskedEmail.';
+      } else {
+        _error = res.message;
+      }
+    });
+    if (res.ok) _startCooldown(res.cooldownSeconds);
+  }
+
+  Future<void> _resendOtp() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+      _info = null;
+    });
+    final res = await widget.service.requestStaffOtp(
+      email: _email.text.trim().toLowerCase(),
+      firstName: _first.text.trim(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      if (res.ok) {
+        _resendsLeft = res.resendsLeft;
+        _devCode = res.devCode;
+        _info = 'A new 6-digit code was sent to ${_maskedEmail ?? _email.text.trim()}.';
+      } else {
+        _error = res.message;
+      }
+    });
+    if (res.ok) _startCooldown(res.cooldownSeconds);
+  }
+
+  Future<void> _verifyAndSubmit() async {
+    final code = _otp.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      setState(() => _error = 'Enter the 6-digit Gmail OTP code.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+      _info = null;
+    });
+
+    final email = _email.text.trim().toLowerCase();
+    final ver = await widget.service.verifyStaffOtp(email: email, code: code);
+    if (!mounted) return;
+    if (!ver.ok || (ver.token ?? '').isEmpty) {
+      setState(() {
+        _saving = false;
+        _error = ver.message;
+      });
+      return;
+    }
+
     try {
       await widget.service.createUser(
         firstName: _first.text.trim(),
@@ -965,9 +1064,11 @@ class _CreateStaffDialogState extends State<_CreateStaffDialog> {
         middleName: _middle.text.trim(),
         contactNumber: _contact.text.trim().replaceAll(RegExp(r'[\s-]'), ''),
         age: int.parse(_age.text.trim()),
+        email: email,
         username: _user.text.trim(),
         password: _pw.text,
         role: _role,
+        otpToken: ver.token,
       );
       if (!mounted) return;
       Navigator.pop(context, true);
@@ -985,8 +1086,10 @@ class _CreateStaffDialogState extends State<_CreateStaffDialog> {
     final p = AppColors.of(context);
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      title: const Text('Create Staff / Clinician Account',
-          style: TextStyle(fontWeight: FontWeight.w800)),
+      title: Text(
+        _otpStep ? 'Verify Staff Gmail OTP' : 'Create Staff / Clinician Account',
+        style: const TextStyle(fontWeight: FontWeight.w800),
+      ),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -1006,84 +1109,161 @@ class _CreateStaffDialogState extends State<_CreateStaffDialog> {
                     child: Text(_error!, style: TextStyle(color: p.danger)),
                   ),
                 ],
-                DropdownButtonFormField<String>(
-                  initialValue: _role,
-                  decoration: const InputDecoration(labelText: 'Account role'),
-                  items: const [
-                    DropdownMenuItem(value: 'medical_reviewer', child: Text('Medical Reviewer')),
-                    DropdownMenuItem(value: 'administrator', child: Text('Administrator')),
-                    DropdownMenuItem(value: 'patient', child: Text('Patient')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _role = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _first,
-                  decoration: const InputDecoration(labelText: 'First name'),
-                  validator: (v) => Validators.name(v, label: 'First name'),
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _last,
-                  decoration: const InputDecoration(labelText: 'Last name'),
-                  validator: (v) => Validators.name(v, label: 'Last name'),
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _middle,
-                  decoration: const InputDecoration(labelText: 'Middle name (optional)'),
-                  validator: (v) => Validators.name(v, label: 'Middle name', required: false),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextFormField(
-                        controller: _contact,
-                        decoration: const InputDecoration(labelText: 'Contact (09XXXXXXXXX)'),
-                        validator: Validators.contact,
+                if (_info != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: fade(p.primary, 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(_info!, style: TextStyle(color: p.primary, fontSize: 13)),
+                  ),
+                ],
+                if (!_otpStep) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: _role,
+                    decoration: const InputDecoration(labelText: 'Account role'),
+                    items: const [
+                      DropdownMenuItem(value: 'medical_reviewer', child: Text('Medical Reviewer')),
+                      DropdownMenuItem(value: 'administrator', child: Text('Administrator')),
+                      DropdownMenuItem(value: 'patient', child: Text('Patient')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _role = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _first,
+                    decoration: const InputDecoration(labelText: 'First name'),
+                    validator: (v) => Validators.name(v, label: 'First name'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _last,
+                    decoration: const InputDecoration(labelText: 'Last name'),
+                    validator: (v) => Validators.name(v, label: 'Last name'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _middle,
+                    decoration: const InputDecoration(labelText: 'Middle name (optional)'),
+                    validator: (v) => Validators.name(v, label: 'Middle name', required: false),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: TextFormField(
+                          controller: _contact,
+                          decoration: const InputDecoration(labelText: 'Contact (09XXXXXXXXX)'),
+                          validator: Validators.contact,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _age,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Age'),
+                          validator: Validators.age,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _email,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Gmail address (for OTP verification)'),
+                    validator: Validators.email,
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _user,
+                    decoration: const InputDecoration(labelText: 'Username'),
+                    validator: Validators.username,
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _pw,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Temporary password'),
+                    validator: Validators.password,
+                  ),
+                ] else ...[
+                  if (_devCode != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: fade(p.success, 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Local preview OTP code: $_devCode',
+                        style: TextStyle(color: p.success, fontWeight: FontWeight.w700),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _age,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Age'),
-                        validator: Validators.age,
-                      ),
-                    ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _user,
-                  decoration: const InputDecoration(labelText: 'Username'),
-                  validator: Validators.username,
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _pw,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Temporary password'),
-                  validator: Validators.password,
-                ),
+                  TextFormField(
+                    controller: _otp,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    decoration: const InputDecoration(
+                      labelText: '6-digit Gmail OTP',
+                      counterText: '',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Resends left: $_resendsLeft',
+                        style: TextStyle(fontSize: 12, color: p.muted),
+                      ),
+                      TextButton(
+                        onPressed: (_saving || _cooldown > 0 || _resendsLeft <= 0)
+                            ? null
+                            : _resendOtp,
+                        child: Text(_cooldown > 0 ? 'Resend OTP (${_cooldown}s)' : 'Resend OTP'),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('Cancel'),
-        ),
+        if (_otpStep)
+          TextButton(
+            onPressed: _saving
+                ? null
+                : () => setState(() {
+                      _otpStep = false;
+                      _otp.clear();
+                      _error = null;
+                      _info = null;
+                    }),
+            child: const Text('Back to details'),
+          )
+        else
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
         FilledButton(
-          onPressed: _saving ? null : _submit,
-          child: Text(_saving ? 'Creating...' : 'Create account'),
+          onPressed: _saving ? null : (_otpStep ? _verifyAndSubmit : _requestOtp),
+          child: Text(
+            _saving
+                ? (_otpStep ? 'Verifying...' : 'Sending OTP...')
+                : (_otpStep ? 'Verify OTP & Create account' : 'Continue & Send OTP'),
+          ),
         ),
       ],
     );

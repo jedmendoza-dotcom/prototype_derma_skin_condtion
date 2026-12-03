@@ -81,11 +81,11 @@ def _require_captcha() -> bool:
 
 
 def _require_email_otp() -> bool:
-    return os.environ.get("REQUIRE_EMAIL_OTP", "true").lower() == "true"
+    return otp_store.require_email_otp()
 
 
 def _otp_dev_preview() -> bool:
-    return os.environ.get("OTP_DEV_PREVIEW", "false").lower() == "true"
+    return otp_store.otp_dev_preview()
 
 
 def _upload_root() -> Path:
@@ -217,38 +217,16 @@ def get_captcha():
 
 # --- Register (with Gmail OTP verification) -------------------------------------
 def _send_otp_or_preview(*, email: str, first_name: str, purpose: str, code: str) -> str | None:
-    if mailer.is_configured():
-        try:
-            mailer.send_otp_email(
-                email,
-                first_name=first_name,
-                purpose=purpose,
-                code=code,
-                expires_minutes=otp_store.OTP_EXPIRE_MINUTES,
-            )
-            return None
-        except mailer.MailSendError as e:
-            if not _otp_dev_preview():
-                raise HTTPException(status_code=503, detail=str(e))
-            return code
-    if _otp_dev_preview():
-        return code
-    raise HTTPException(
-        status_code=503,
-        detail="Gmail OTP delivery is not configured on the server. Set SMTP_USER and SMTP_PASS (Gmail App Password) in backend/.env.",
+    return otp_store.send_otp_or_preview(
+        email=email,
+        first_name=first_name,
+        purpose=purpose,
+        code=code,
     )
 
 
 def _otp_error_detail(res: dict) -> str:
-    reason = res.get("reason")
-    if reason == "wrong":
-        left = res.get("attempts_left", 0)
-        return f"The code is incorrect. {left} {'try' if left == 1 else 'tries'} left."
-    if reason == "cancelled":
-        return "Too many wrong tries. This code is cancelled. Ask for a new code."
-    if reason == "expired":
-        return "This code has expired. Ask for a new code."
-    return "There is no active code. Ask for a new code."
+    return otp_store.otp_error_detail(res)
 
 
 @app.post("/auth/register/request-otp", tags=["auth"])
@@ -259,23 +237,8 @@ def register_request_otp(body: RegisterOtpRequestIn, request: Request):
     with db_for(None, "auth") as conn:
         if store.find_user_by_email(conn, body.email):
             raise HTTPException(status_code=409, detail="That Gmail/email is already registered.")
-        cooldown, resends_left = otp_store.resend_state(conn, body.email, "register")
-        if cooldown > 0:
-            raise HTTPException(status_code=429, detail=f"Please wait {cooldown} seconds before asking for a new code.")
-        if resends_left <= 0:
-            raise HTTPException(status_code=429, detail="Too many OTP requests. Please wait 15 minutes and try again.")
-        code, expires_in = otp_store.issue_otp(conn, email=body.email, purpose="register")
-        dev_code = _send_otp_or_preview(email=body.email, first_name="", purpose="register", code=code)
+        out = otp_store.issue_and_send_registration_otp(conn, email=body.email)
         store.audit(conn, None, "user.register_otp_sent", ip)
-    out = {
-        "sent": True,
-        "masked_email": otp_store.mask_email(body.email),
-        "expires_in": expires_in,
-        "cooldown_seconds": otp_store.OTP_COOLDOWN_SECONDS,
-        "resends_left": max(0, resends_left - 1),
-    }
-    if dev_code is not None:
-        out["dev_code"] = dev_code
     return out
 
 

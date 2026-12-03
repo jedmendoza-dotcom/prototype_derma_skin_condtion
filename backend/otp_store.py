@@ -12,6 +12,9 @@ import os
 import secrets
 from datetime import datetime, timezone
 
+from fastapi import HTTPException
+
+import mailer
 import security
 
 S = "skin_classification_schema"
@@ -159,3 +162,72 @@ def verify_verified_token(
         return True
     except Exception:
         return False
+
+
+def require_email_otp() -> bool:
+    """Returns whether email OTP verification is enforced on signup/staff creation."""
+    return os.environ.get("REQUIRE_EMAIL_OTP", "true").lower() == "true"
+
+
+def otp_dev_preview() -> bool:
+    """Returns whether OTP codes may be returned in JSON for local testing."""
+    return os.environ.get("OTP_DEV_PREVIEW", "false").lower() == "true"
+
+
+def send_otp_or_preview(*, email: str, first_name: str, purpose: str, code: str) -> str | None:
+    """Send a 6-digit OTP via Gmail SMTP, or return dev_code when preview is enabled."""
+    if mailer.is_configured():
+        try:
+            mailer.send_otp_email(
+                email,
+                first_name=first_name,
+                purpose=purpose,
+                code=code,
+                expires_minutes=OTP_EXPIRE_MINUTES,
+            )
+            return None
+        except mailer.MailSendError as e:
+            if not otp_dev_preview():
+                raise HTTPException(status_code=503, detail=str(e))
+            return code
+    if otp_dev_preview():
+        return code
+    raise HTTPException(
+        status_code=503,
+        detail="Gmail OTP delivery is not configured on the server. Set SMTP_USER and SMTP_PASS (Gmail App Password) in backend/.env.",
+    )
+
+
+def otp_error_detail(res: dict) -> str:
+    """Formats a user-friendly error message for failed OTP verification attempts."""
+    reason = res.get("reason")
+    if reason == "wrong":
+        left = res.get("attempts_left", 0)
+        return f"The code is incorrect. {left} {'try' if left == 1 else 'tries'} left."
+    if reason == "cancelled":
+        return "Too many wrong tries. This code is cancelled. Ask for a new code."
+    if reason == "expired":
+        return "This code has expired. Ask for a new code."
+    return "There is no active code. Ask for a new code."
+
+
+def issue_and_send_registration_otp(conn, *, email: str, first_name: str = "") -> dict:
+    """Enforce resend limits, issue a 6-digit registration OTP, and deliver via SMTP/preview."""
+    cooldown, resends_left = resend_state(conn, email, "register")
+    if cooldown > 0:
+        raise HTTPException(status_code=429, detail=f"Please wait {cooldown} seconds before asking for a new code.")
+    if resends_left <= 0:
+        raise HTTPException(status_code=429, detail="Too many OTP requests. Please wait 15 minutes and try again.")
+    code, expires_in = issue_otp(conn, email=email, purpose="register")
+    dev_code = send_otp_or_preview(email=email, first_name=first_name, purpose="register", code=code)
+    out = {
+        "sent": True,
+        "masked_email": mask_email(email),
+        "expires_in": expires_in,
+        "cooldown_seconds": OTP_COOLDOWN_SECONDS,
+        "resends_left": max(0, resends_left - 1),
+    }
+    if dev_code is not None:
+        out["dev_code"] = dev_code
+    return out
+

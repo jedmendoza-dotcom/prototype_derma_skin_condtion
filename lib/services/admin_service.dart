@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'auth_service.dart' show OtpSendResult, OtpVerifyResult;
+
 class AdminStats {
   final int totalUsers;
   final int activeUsers;
@@ -353,15 +355,101 @@ class AdminService {
     }
   }
 
+  /// Sends a 6-digit Gmail OTP before an administrator creates a staff/clinician account.
+  Future<OtpSendResult> requestStaffOtp({
+    required String email,
+    String firstName = '',
+  }) async {
+    final token = await getToken();
+    if (token == null) {
+      return const OtpSendResult(ok: false, message: 'Session expired. Please sign in again.');
+    }
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/admin/users/request-otp'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'email': email.trim().toLowerCase(),
+              'first_name': firstName.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      final data = jsonDecode(res.body);
+      if (res.statusCode == 200 && data is Map<String, dynamic>) {
+        return OtpSendResult(
+          ok: true,
+          maskedEmail: data['masked_email'] as String?,
+          cooldownSeconds: (data['cooldown_seconds'] as num?)?.toInt() ?? 60,
+          resendsLeft: (data['resends_left'] as num?)?.toInt() ?? 0,
+          devCode: data['dev_code'] as String?,
+        );
+      }
+      return OtpSendResult(
+        ok: false,
+        message: _extractError(res, 'Could not send OTP (${res.statusCode}).'),
+      );
+    } catch (_) {
+      return const OtpSendResult(
+        ok: false,
+        message: 'Cannot reach the server. Check your connection.',
+      );
+    }
+  }
+
+  /// Verifies the 6-digit Gmail OTP for staff creation and returns a short-lived token.
+  Future<OtpVerifyResult> verifyStaffOtp({
+    required String email,
+    required String code,
+  }) async {
+    final token = await getToken();
+    if (token == null) {
+      return const OtpVerifyResult(ok: false, message: 'Session expired. Please sign in again.');
+    }
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/admin/users/verify-otp'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'email': email.trim().toLowerCase(),
+              'code': code.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      final data = jsonDecode(res.body);
+      if (res.statusCode == 200 && data is Map<String, dynamic> && data['verified'] == true) {
+        return OtpVerifyResult(ok: true, token: data['otp_token'] as String?);
+      }
+      return OtpVerifyResult(
+        ok: false,
+        message: _extractError(res, 'OTP verification failed (${res.statusCode}).'),
+      );
+    } catch (_) {
+      return const OtpVerifyResult(
+        ok: false,
+        message: 'Cannot reach the server. Check your connection.',
+      );
+    }
+  }
+
   Future<void> createUser({
     required String firstName,
     required String lastName,
     required String middleName,
     required String contactNumber,
     required int age,
+    required String email,
     required String username,
     required String password,
     required String role,
+    String? otpToken,
   }) async {
     final token = await getToken();
     if (token == null) {
@@ -380,10 +468,12 @@ class AdminService {
             'middle_name': middleName,
             'contact_number': contactNumber,
             'age': age,
+            'email': email.trim().toLowerCase(),
             'username': username,
             'password': password,
             'consent': true,
             'role': role,
+            if (otpToken != null) 'otp_token': otpToken,
           }),
         )
         .timeout(const Duration(seconds: 15));
