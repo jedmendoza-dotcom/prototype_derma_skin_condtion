@@ -1,11 +1,31 @@
-# Secrets: never commit these (Lab 7, Part E)
+# Secrets: never commit these
 .env
 .env.*
 !.env.example
 *.pem
 *.key
 
-# Python
+# Uploaded patient/avatar media
+backend/uploads/
+
+# Python & ML datasets/envs
 __pycache__/
 *.pyc
 .venv/
+ml/data/
+ml/ml_venv/
+ml/out/
+
+# Flutter / Dart build & tooling artifacts
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.iml
