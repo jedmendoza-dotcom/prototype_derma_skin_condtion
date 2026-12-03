@@ -79,60 +79,38 @@
 
 ```mermaid
 flowchart LR
-    subgraph Client["Tier 1: Client (Flutter Web & Android APK)"]
-        UI["Screens & UI (Patient / Reviewer / Admin)"]
-        Svc["HTTP Services & Secure Storage"]
-        UI --> Svc
+    subgraph Client["1. Presentation Tier (Flutter Web & Android APK)"]
+        UI["Patient · Reviewer · Admin UI"]
+        Vault["Camera & Secure Token Storage"]
+        Svc["HTTP API Service (Bearer JWT)"]
+        UI --> Vault --> Svc
     end
-    subgraph API["Tier 2: Backend API (FastAPI + Uvicorn)"]
-        Auth["Auth, JWT, Argon2id, CAPTCHA, Gmail OTP"]
-        ImgGate["Pillow Quality Gate + EXIF Strip"]
-        ML["TFLite 3-Backbone CNN + Symptom Rules"]
-        RLSConn["Transaction Session (db_for RLS Context)"]
-        Auth --> RLSConn
-        ImgGate --> ML --> RLSConn
+    subgraph API["2. Application & AI Tier (FastAPI + Python)"]
+        Auth["Security Gate (Argon2id, JWT, CAPTCHA, OTP)"]
+        AI["Pillow Photo Check + EXIF Strip + 40% CNN / 60% Rules"]
+        DBConn["Safe DB Connector (db_for RLS Context)"]
     end
-    subgraph DB["Tier 3: Data & Services"]
-        PG["PostgreSQL (13 RLS Tables, 2 Views, 7 Triggers)"]
-        Disk["uploads/ & dermascreen.tflite"]
-        SMTP["Gmail SMTP Server"]
+    subgraph Data["3. Data & External Services"]
+        PG[("PostgreSQL (13 RLS Tables, 2 Views)")]
+        Disk[("dermascreen.tflite & uploads/")]
+        SMTP["Gmail SMTP (6-Digit OTP & Alerts)"]
     end
-    Svc -- "REST JSON + Bearer JWT" --> Auth
-    Svc -- "Multipart Photo + Intake" --> ImgGate
-    Auth -- "OTP & Alerts" --> SMTP
-    ImgGate -- "Stripped JPEG" --> Disk
-    ML -- "Model Inference" --> Disk
-    RLSConn -- "Parameterized SQL + set_config" --> PG
+    Svc -- "Request (JSON + Photo)" --> Auth
+    Auth -- "Response (JSON Results)" --> Svc
+    Auth --> AI --> DBConn
+    DBConn -- "SQL + RLS" --> PG
+    AI -- "Load / Save" --> Disk
+    Auth -- "Send OTP" --> SMTP
 ```
 
 ```mermaid
-sequenceDiagram
-    actor Patient
-    actor Reviewer as Medical Reviewer
-    actor Admin as Administrator
-    participant App as Flutter App
-    participant API as FastAPI Backend
-    participant SMTP as Gmail SMTP
-    participant AI as Pillow + TFLite + Rules
-    participant DB as PostgreSQL (RLS)
-
-    Patient->>App: Fill registration + CAPTCHA
-    App->>API: POST /auth/register/request-otp
-    API->>DB: Save Argon2-hashed 6-digit OTP (email_otps)
-    API->>SMTP: Send 6-digit OTP email
-    Patient->>App: Enter OTP code & submit
-    App->>API: POST /auth/register/verify-otp & /auth/register
-    API->>DB: Insert patient & return JWT + refresh token
-
-    Patient->>App: Upload photo + symptom intake
-    App->>API: POST /scans/check-photo & POST /scans
-    API->>AI: Validate photo, strip EXIF, run 2xTTA CNN + 0.4/0.6 blend
-    API->>DB: Save scan_records, reported_symptoms, classification_results
-
-    Reviewer->>API: GET /reviews/queue & POST /reviews/{scan_id}
-    API->>DB: Mark reviewed + insert medical_reviews
-    Admin->>API: Users CRUD (+ Gmail OTP / Delete), Conditions CRUD, Models, Reports
-    API->>DB: Execute under role='administrator' / report_reader
+flowchart TD
+    S1["1. Patient Register & Login (CAPTCHA + Gmail OTP + JWT)"] --> S2["2. Symptom Form + Photo Upload & Blur Check"]
+    S2 --> S3["3. Strip GPS + Hybrid AI (40% TFLite CNN + 60% Rules)"]
+    S3 --> S4["4. Save to PostgreSQL + View Top Matches & Clinics"]
+    S4 --> S5["5. Patient History (Notes, CSV, Delete Unreviewed)"]
+    S4 -. "Review Queue (Username Hidden)" .-> S6["6. Medical Reviewer: Confirm / Correct / Reject"]
+    S4 -. "Admin Oversight" .-> S7["7. Admin: Users w/ OTP & Delete, Conditions CRUD, Models & Reports"]
 ```
 
 ---
@@ -153,22 +131,20 @@ sequenceDiagram
 
 ```mermaid
 erDiagram
-    USERS ||--o{ AUTH_SESSIONS : "user_id (CASCADE)"
-    USERS ||--o{ LOGIN_ATTEMPTS : "user_id (SET NULL)"
-    USERS ||--o{ EMAIL_OTPS : "user_id (CASCADE)"
-    USERS ||--o{ PASSWORD_HISTORY : "user_id (CASCADE)"
-    USERS ||--o{ SCAN_RECORDS : "user_id (CASCADE)"
-    USERS ||--o{ GUIDANCE_RECOMMENDATIONS : "created_by (SET NULL)"
-    USERS ||--o{ MEDICAL_REVIEWS : "reviewer_id (RESTRICT)"
-    USERS ||--o{ AUDIT_LOGS : "user_id (SET NULL)"
+    USERS ||--o{ AUTH_SESSIONS : "1:N (CASCADE)"
+    USERS ||--o{ LOGIN_ATTEMPTS : "1:N (SET NULL)"
+    USERS ||--o{ EMAIL_OTPS : "1:N (CASCADE)"
+    USERS ||--o{ PASSWORD_HISTORY : "1:N (CASCADE)"
+    USERS ||--o{ SCAN_RECORDS : "1:N (CASCADE)"
+    USERS ||--o{ MEDICAL_REVIEWS : "1:N reviewer (RESTRICT)"
+    USERS ||--o{ AUDIT_LOGS : "1:N (SET NULL)"
 
-    SCAN_RECORDS ||--o{ REPORTED_SYMPTOMS : "scan_id (CASCADE)"
-    SCAN_RECORDS ||--o{ CLASSIFICATION_RESULTS : "scan_id (CASCADE)"
-    SCAN_RECORDS ||--o| MEDICAL_REVIEWS : "scan_id (CASCADE)"
+    SCAN_RECORDS ||--o{ REPORTED_SYMPTOMS : "1:N (CASCADE)"
+    SCAN_RECORDS ||--o{ CLASSIFICATION_RESULTS : "1:N (CASCADE)"
+    SCAN_RECORDS ||--o| MEDICAL_REVIEWS : "1:1 (CASCADE)"
 
-    SKIN_CONDITIONS ||--o{ CLASSIFICATION_RESULTS : "condition_id (RESTRICT)"
-    SKIN_CONDITIONS ||--o{ GUIDANCE_RECOMMENDATIONS : "condition_id (CASCADE)"
-    SKIN_CONDITIONS ||--o{ MEDICAL_REVIEWS : "final_condition_id (RESTRICT)"
-
-    MODEL_VERSIONS ||--o{ CLASSIFICATION_RESULTS : "model_id (RESTRICT)"
+    SKIN_CONDITIONS ||--o{ CLASSIFICATION_RESULTS : "1:N (RESTRICT)"
+    SKIN_CONDITIONS ||--o{ GUIDANCE_RECOMMENDATIONS : "1:N (CASCADE)"
+    SKIN_CONDITIONS ||--o{ MEDICAL_REVIEWS : "1:N final (RESTRICT)"
+    MODEL_VERSIONS ||--o{ CLASSIFICATION_RESULTS : "1:N (RESTRICT)"
 ```
