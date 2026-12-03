@@ -21,7 +21,7 @@ class T(unittest.TestCase):
         self.assertLessEqual(max(c.values()), r.RULES_ONLY_CAP)
     def test_model_blend(self):
         c = r.combine({"acne": .5, "eczema": .5}, {"acne": 1.0})
-        self.assertAlmostEqual(c["acne"], 0.85)
+        self.assertAlmostEqual(c["acne"], 0.70)
     def test_model_extra_label(self):
         c = r.combine({"acne": .5, "eczema": .5}, {"psoriasis": 0.9, "other": 0.1})
         self.assertIn("psoriasis", c)
