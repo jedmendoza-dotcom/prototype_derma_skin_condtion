@@ -29,11 +29,27 @@ class ConditionResult {
   });
 }
 
+class MedicalReviewSummary {
+  final String decision;
+  final String? finalConditionCode;
+  final String? finalConditionName;
+  final String? comments;
+  final String? reviewedAt;
+
+  const MedicalReviewSummary({
+    required this.decision,
+    this.finalConditionCode,
+    this.finalConditionName,
+    this.comments,
+    this.reviewedAt,
+  });
+}
+
 class YourAnswers {
   final String ageGroup, durationRange, description;
   final int itchScore;
   final bool hasSwelling, hasAllergy;
-  final String? allergyDetails;
+  final String? allergyDetails, bodyArea;
   const YourAnswers({
     required this.ageGroup,
     required this.durationRange,
@@ -42,6 +58,7 @@ class YourAnswers {
     required this.hasSwelling,
     required this.hasAllergy,
     this.allergyDetails,
+    this.bodyArea,
   });
 }
 
@@ -51,6 +68,10 @@ class RecordItem {
   final String? topCondition;
   final double? topConfidence;
   final String? note;
+  final String status;
+  final String? bodyArea;
+  final String? reviewDecision;
+  final String? finalCondition;
   const RecordItem({
     required this.scanId,
     required this.scannedAt,
@@ -58,25 +79,33 @@ class RecordItem {
     this.topCondition,
     this.topConfidence,
     this.note,
+    this.status = 'completed',
+    this.bodyArea,
+    this.reviewDecision,
+    this.finalCondition,
   });
 }
 
 class ScreeningResult {
   final YourAnswers? answers;
   final int scanId;
+  final String status;
   final bool inconclusive;
   final String method; // rules_only | model_and_rules
   final String basis; // image_and_description | description_only
   final List<ConditionResult> conditions;
+  final MedicalReviewSummary? medicalReview;
   final List<String> redFlags, notes;
   final String disclaimer;
   const ScreeningResult({
     this.answers,
     required this.scanId,
+    this.status = 'completed',
     required this.inconclusive,
     required this.method,
     required this.basis,
     required this.conditions,
+    this.medicalReview,
     required this.redFlags,
     required this.notes,
     required this.disclaimer,
@@ -129,6 +158,7 @@ class ResultService {
         );
       }).toList();
       final a = j['your_answers'];
+      final mr = j['medical_review'];
       return ResultFetch(
           result: ScreeningResult(
         answers: a == null
@@ -140,12 +170,23 @@ class ResultService {
                 itchScore: (a['itch_score'] as num?)?.toInt() ?? 0,
                 hasSwelling: a['has_swelling'] == true,
                 hasAllergy: a['has_allergy'] == true,
-                allergyDetails: a['allergy_details'] as String?),
+                allergyDetails: a['allergy_details'] as String?,
+                bodyArea: a['body_area'] as String?),
         scanId: j['scan_id'] as int,
+        status: (j['status'] ?? 'completed').toString(),
         inconclusive: j['inconclusive'] == true,
         method: (j['method'] ?? '').toString(),
         basis: (j['basis'] ?? '').toString(),
         conditions: conds,
+        medicalReview: mr is Map<String, dynamic>
+            ? MedicalReviewSummary(
+                decision: (mr['decision'] ?? '').toString(),
+                finalConditionCode: mr['final_condition_code'] as String?,
+                finalConditionName: mr['final_condition_name'] as String?,
+                comments: mr['comments'] as String?,
+                reviewedAt: mr['reviewed_at'] as String?,
+              )
+            : null,
         redFlags: strs(j['red_flags']),
         notes: strs(j['notes']),
         disclaimer: (j['disclaimer'] ?? '').toString(),
@@ -174,6 +215,10 @@ class ResultService {
                   topCondition: e['top_condition'] as String?,
                   topConfidence: (e['top_confidence'] as num?)?.toDouble(),
                   note: e['note'] as String?,
+                  status: (e['status'] ?? 'completed').toString(),
+                  bodyArea: e['body_area'] as String?,
+                  reviewDecision: e['review_decision'] as String?,
+                  finalCondition: e['final_condition'] as String?,
                 ))
             .toList(),
         error: null

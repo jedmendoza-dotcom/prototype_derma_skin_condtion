@@ -1,256 +1,389 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 import '../core/theme.dart';
 
-enum _Stage { idle, checking, challenge, verified }
-
-/// "I'm not a robot" box: tick it, then solve a quick random sum.
-///
-/// NOTE: this only stops casual misuse of the UI. Real bot protection must be
-/// verified on the server (Cloudflare Turnstile / hCaptcha / reCAPTCHA).
+/// Server-backed (with offline/test fallback) distorted text CAPTCHA.
+/// When [baseUrl] is supplied, fetches a Pillow-rendered PNG + signed
+/// `challenge_token` from `GET $baseUrl/auth/captcha` and reports both the
+/// verification boolean (`onChanged`) and `(token, answer)` (`onChallengeChanged`).
 class HumanCheck extends StatefulWidget {
   final ValueChanged<bool> onChanged;
+  final void Function(String? token, String answer)? onChallengeChanged;
+  final String? baseUrl;
   final bool hasError;
+  final bool enabled;
 
-  const HumanCheck({super.key, required this.onChanged, this.hasError = false});
+  const HumanCheck({
+    super.key,
+    required this.onChanged,
+    this.onChallengeChanged,
+    this.baseUrl,
+    this.hasError = false,
+    this.enabled = true,
+  });
 
   @override
   State<HumanCheck> createState() => _HumanCheckState();
 }
 
+class _CaptchaGlyph {
+  final String char;
+  final double dy;
+  final double angle;
+  const _CaptchaGlyph(this.char, this.dy, this.angle);
+}
+
+class _NoiseLine {
+  final Offset start;
+  final Offset end;
+  final Color color;
+  const _NoiseLine(this.start, this.end, this.color);
+}
+
 class _HumanCheckState extends State<HumanCheck> {
+  static const _alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
+  static const _codeLength = 5;
+
   final _rng = Random.secure();
-  final _answerCtrl = TextEditingController();
+  final _ctrl = TextEditingController();
 
-  _Stage _stage = _Stage.idle;
-  int _a = 0;
-  int _b = 0;
-  bool _plus = true;
-  String? _message;
+  late String _code;
+  late List<_CaptchaGlyph> _glyphs;
+  late List<_NoiseLine> _lines;
 
-  int get _answer => _plus ? _a + _b : _a - _b;
+  Uint8List? _serverPng;
+  String? _serverToken;
+  bool _loadingServer = false;
+  bool _matched = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _generateLocal();
+    if (widget.baseUrl != null) {
+      _loadServerCaptcha();
+    }
+  }
 
   @override
   void dispose() {
-    _answerCtrl.dispose();
+    _ctrl.dispose();
     super.dispose();
   }
 
-  void _newChallenge() {
-    var a = 3 + _rng.nextInt(10);
-    var b = 2 + _rng.nextInt(9);
-    final plus = _rng.nextBool();
-    if (!plus && b > a) {
-      final t = a;
-      a = b;
-      b = t;
-    }
-    _a = a;
-    _b = b;
-    _plus = plus;
-    _answerCtrl.clear();
-  }
-
-  Future<void> _start() async {
-    if (_stage != _Stage.idle) return;
-    setState(() {
-      _stage = _Stage.checking;
-      _message = null;
-    });
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (!mounted) return;
-    _newChallenge();
-    setState(() => _stage = _Stage.challenge);
-  }
-
-  void _verify() {
-    if (int.tryParse(_answerCtrl.text.trim()) == _answer) {
-      setState(() {
-        _stage = _Stage.verified;
-        _message = null;
-      });
-      widget.onChanged(true);
-    } else {
-      setState(() {
-        _message = 'Not quite. Here is a new one.';
-        _newChallenge();
-      });
-    }
-  }
-
-  Widget _leading() {
-    switch (_stage) {
-      case _Stage.idle:
-        return InkWell(
-          onTap: _start,
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            width: 26,
-            height: 26,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.muted, width: 1.8),
-            ),
-          ),
-        );
-      case _Stage.checking:
-        return const SizedBox(
-          width: 26,
-          height: 26,
-          child: Padding(
-            padding: EdgeInsets.all(3),
-            child: CircularProgressIndicator(strokeWidth: 3),
-          ),
-        );
-      case _Stage.challenge:
-        return Container(
-          width: 26,
-          height: 26,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: AppColors.primary, width: 1.8),
-          ),
-        );
-      case _Stage.verified:
-        return const Icon(
-          Icons.check_circle_rounded,
-          color: AppColors.success,
-          size: 28,
-        );
-    }
-  }
-
-  String get _label {
-    switch (_stage) {
-      case _Stage.idle:
-        return "I'm not a robot";
-      case _Stage.checking:
-        return 'Checking...';
-      case _Stage.challenge:
-        return 'Prove you are human';
-      case _Stage.verified:
-        return 'Verified. You are human';
-    }
-  }
-
-  Widget _challengeBody() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                'What is $_a ${_plus ? '+' : '-'} $_b ?',
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
-              ),
-              const SizedBox(width: 14),
-              SizedBox(
-                width: 84,
-                child: TextField(
-                  controller: _answerCtrl,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(3),
-                  ],
-                  onSubmitted: (_) => _verify(),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    contentPadding:
-                        EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton(
-                onPressed: _verify,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(84, 44),
-                  textStyle:
-                      const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                ),
-                child: const Text('Verify'),
-              ),
-            ],
-          ),
-          if (_message != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                _message!,
-                style: const TextStyle(color: AppColors.danger, fontSize: 13),
-              ),
-            ),
-        ],
-      ),
+  void _generateLocal() {
+    final chars = List.generate(
+      _codeLength,
+      (_) => _alphabet[_rng.nextInt(_alphabet.length)],
     );
+    _code = chars.join();
+    _glyphs = [
+      for (final ch in chars)
+        _CaptchaGlyph(
+          ch,
+          (_rng.nextDouble() - 0.5) * 10,
+          (_rng.nextDouble() - 0.5) * 0.28,
+        ),
+    ];
+
+    const lineColors = [
+      Color(0xFF4A934A),
+      Color(0xFF8C6D53),
+      Color(0xFF5D8AA8),
+    ];
+    _lines = [
+      for (var i = 0; i < 4; i++)
+        _NoiseLine(
+          Offset(_rng.nextDouble() * 0.25, 0.15 + _rng.nextDouble() * 0.7),
+          Offset(0.75 + _rng.nextDouble() * 0.25, 0.15 + _rng.nextDouble() * 0.7),
+          lineColors[i % lineColors.length],
+        ),
+    ];
+  }
+
+  Future<void> _loadServerCaptcha() async {
+    final base = widget.baseUrl;
+    if (base == null) return;
+    setState(() => _loadingServer = true);
+    try {
+      final res = await http
+          .get(Uri.parse('$base/auth/captcha'))
+          .timeout(const Duration(seconds: 6));
+      if (!mounted) return;
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final token = data['challenge_token'] as String?;
+        final imgB64 = data['image_base64'] as String?;
+        if (token != null && imgB64 != null) {
+          setState(() {
+            _serverToken = token;
+            _serverPng = base64Decode(imgB64);
+            _loadingServer = false;
+          });
+          widget.onChallengeChanged?.call(_serverToken, _ctrl.text.trim());
+          return;
+        }
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _serverToken = null;
+      _serverPng = null;
+      _loadingServer = false;
+    });
+  }
+
+  void _refresh() {
+    if (!widget.enabled) return;
+    _ctrl.clear();
+    setState(() {
+      _generateLocal();
+      if (_matched) {
+        _matched = false;
+        widget.onChanged(false);
+      }
+    });
+    widget.onChallengeChanged?.call(_serverToken, '');
+    if (widget.baseUrl != null) {
+      _loadServerCaptcha();
+    }
+  }
+
+  void _onInputChanged(String value) {
+    final trimmed = value.trim();
+    final next = _serverToken != null
+        ? trimmed.length == _codeLength
+        : trimmed.toLowerCase() == _code.toLowerCase();
+    widget.onChallengeChanged?.call(_serverToken, trimmed);
+    setState(() {
+      if (next != _matched) {
+        _matched = next;
+        widget.onChanged(next);
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final verified = _stage == _Stage.verified;
-    final borderColor = widget.hasError && !verified
-        ? AppColors.danger
-        : (verified ? AppColors.success : AppColors.line);
+    final p = AppColors.of(context);
+    final typed = _ctrl.text.trim();
+    final isServer = _serverToken != null && _serverPng != null;
+    final wrongFull = !isServer && typed.length >= _codeLength && !_matched;
+    final showRedBorder = (widget.hasError || wrongFull) && !_matched;
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF7FAFE),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: borderColor,
-          width: widget.hasError && !verified ? 1.6 : 1,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text.rich(
+          TextSpan(
             children: [
-              _leading(),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  _label,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15.5,
-                  ),
+              TextSpan(
+                text: 'Type the characters shown',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  color: p.ink,
                 ),
               ),
-              const Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.shield_outlined, color: AppColors.primary, size: 22),
-                  SizedBox(height: 2),
-                  Text(
-                    'Human check',
-                    style: TextStyle(fontSize: 10, color: AppColors.muted),
-                  ),
-                ],
+              TextSpan(
+                text: '*',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
+                  color: p.danger,
+                ),
               ),
             ],
           ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 250),
-            curve: Curves.easeOut,
-            alignment: Alignment.topCenter,
-            child: _stage == _Stage.challenge
-                ? _challengeBody()
-                : const SizedBox(width: double.infinity),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              width: 210,
+              height: 54,
+              decoration: BoxDecoration(
+                color: p.captchaBg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: _matched
+                      ? p.success
+                      : (showRedBorder ? p.danger : p.line),
+                  width: _matched || showRedBorder ? 1.5 : 1,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: Semantics(
+                  label: 'Verification characters image',
+                  child: _loadingServer
+                      ? const Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : isServer
+                          ? Image.memory(_serverPng!, fit: BoxFit.cover)
+                          : CustomPaint(
+                              painter: _CaptchaPainter(
+                                glyphs: _glyphs,
+                                lines: _lines,
+                                inkColor: p.captchaInk,
+                              ),
+                            ),
+                ),
+              ),
+            ),
+            FilledButton(
+              onPressed: widget.enabled ? _refresh : null,
+              style: FilledButton.styleFrom(
+                backgroundColor: p.primary,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(92, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: const Text(
+                'Refresh',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _ctrl,
+          enabled: widget.enabled,
+          autocorrect: false,
+          enableSuggestions: false,
+          textInputAction: TextInputAction.next,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')),
+            LengthLimitingTextInputFormatter(_codeLength),
+          ],
+          onChanged: _onInputChanged,
+          decoration: InputDecoration(
+            hintText: 'Enter the $_codeLength characters above',
+            prefixIcon: const Icon(Icons.security_rounded, size: 20),
+            suffixIcon: _matched
+                ? Icon(Icons.check_circle_rounded, color: p.success)
+                : (wrongFull
+                    ? Icon(Icons.cancel_rounded, color: p.danger)
+                    : null),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(
+                color: _matched
+                    ? p.success
+                    : (showRedBorder ? p.danger : p.line),
+                width: _matched || showRedBorder ? 1.5 : 1,
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(
+                color: _matched
+                    ? p.success
+                    : (showRedBorder ? p.danger : p.primary),
+                width: 1.6,
+              ),
+            ),
           ),
-        ],
-      ),
+        ),
+        if (wrongFull)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 4),
+            child: Text(
+              'Characters do not match. Try again or tap Refresh.',
+              style: TextStyle(color: p.danger, fontSize: 12.5),
+            ),
+          )
+        else if (_matched && !isServer)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 4),
+            child: Text(
+              'Characters verified.',
+              style: TextStyle(
+                color: p.success,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+      ],
     );
   }
+}
+
+class _CaptchaPainter extends CustomPainter {
+  final List<_CaptchaGlyph> glyphs;
+  final List<_NoiseLine> lines;
+  final Color inkColor;
+
+  const _CaptchaPainter({
+    required this.glyphs,
+    required this.lines,
+    required this.inkColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final step = size.width / (glyphs.length + 1);
+
+    for (var i = 0; i < glyphs.length; i++) {
+      final g = glyphs[i];
+      final tp = TextPainter(
+        text: TextSpan(
+          text: g.char,
+          style: TextStyle(
+            fontFamily: 'monospace',
+            fontSize: 25,
+            fontWeight: FontWeight.w800,
+            color: inkColor,
+            letterSpacing: 1,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+
+      final cx = step * (i + 1);
+      final cy = size.height / 2 + g.dy;
+
+      canvas.save();
+      canvas.translate(cx, cy);
+      canvas.rotate(g.angle);
+      tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+      canvas.restore();
+    }
+
+    for (final line in lines) {
+      final p = Paint()
+        ..color = line.color
+        ..strokeWidth = 1.4
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(
+        Offset(line.start.dx * size.width, line.start.dy * size.height),
+        Offset(line.end.dx * size.width, line.end.dy * size.height),
+        p,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CaptchaPainter oldDelegate) =>
+      oldDelegate.glyphs != glyphs ||
+      oldDelegate.lines != lines ||
+      oldDelegate.inkColor != inkColor;
 }

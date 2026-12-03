@@ -47,7 +47,19 @@ const Map<String, String> kFieldLabels = {
   'has_swelling': 'Swelling',
   'has_allergy': 'Allergies',
   'allergy_details': 'What you are allergic to',
+  'body_area': 'Affected body area',
   'description': 'Description',
   'contact_number': 'Contact number',
   'photo': 'Photo',
 };
+
+const List<ChoiceOption> kBodyAreas = [
+  ChoiceOption('face', 'Face'),
+  ChoiceOption('scalp', 'Scalp'),
+  ChoiceOption('neck', 'Neck'),
+  ChoiceOption('chest_back', 'Chest / Back'),
+  ChoiceOption('arms_hands', 'Arms / Hands'),
+  ChoiceOption('legs_feet', 'Legs / Feet'),
+  ChoiceOption('skin_folds', 'Skin folds / Groin'),
+  ChoiceOption('other', 'Other area'),
+];

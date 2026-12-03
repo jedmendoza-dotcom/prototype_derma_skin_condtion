@@ -2,6 +2,16 @@ class Validators {
   static final RegExp _name = RegExp(r"^[A-Za-zÀ-ÿñÑ][A-Za-zÀ-ÿñÑ .'\-]*$");
   static final RegExp _phone = RegExp(r'^(09\d{9}|\+639\d{9})$');
   static final RegExp _username = RegExp(r'^[A-Za-z0-9_]{4,20}$');
+  static final RegExp _email = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
+  static String? email(String? v) {
+    final t = (v ?? '').trim();
+    if (t.isEmpty) return 'Gmail/email address is required';
+    if (t.length > 254 || !_email.hasMatch(t)) {
+      return 'Enter a valid Gmail/email address';
+    }
+    return null;
+  }
 
   static String? name(String? v, {required String label, bool required = true}) {
     final t = (v ?? '').trim();

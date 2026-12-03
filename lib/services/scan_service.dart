@@ -13,6 +13,7 @@ class ScanForm {
   final String allergyDetails;
   final String description;
   final String contactNumber;
+  final String? bodyArea;
 
   const ScanForm({
     required this.ageGroup,
@@ -23,6 +24,7 @@ class ScanForm {
     required this.allergyDetails,
     required this.description,
     required this.contactNumber,
+    this.bodyArea,
   });
 }
 
@@ -153,6 +155,7 @@ class ScanService {
           'description': f.description.trim(),
           'contact_number': f.contactNumber.trim(),
           'retake_count': retakeCount.toString(),
+          if (f.bodyArea != null && f.bodyArea!.isNotEmpty) 'body_area': f.bodyArea!,
         })
         ..files.add(http.MultipartFile.fromBytes('photo', photo, filename: filename));
       if (f.hasAllergy) req.fields['allergy_details'] = f.allergyDetails.trim();

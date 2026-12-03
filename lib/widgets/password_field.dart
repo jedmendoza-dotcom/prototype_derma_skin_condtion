@@ -84,6 +84,7 @@ class PasswordStrengthMeter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     if (password.isEmpty) return const SizedBox.shrink();
     final score = Validators.passwordScore(password).clamp(0, 4);
     final color = _colors[score];
@@ -99,7 +100,7 @@ class PasswordStrengthMeter extends StatelessWidget {
                 duration: const Duration(milliseconds: 250),
                 height: 6,
                 decoration: BoxDecoration(
-                  color: i < score ? color : AppColors.line,
+                  color: i < score ? color : p.line,
                   borderRadius: BorderRadius.circular(3),
                 ),
               ),

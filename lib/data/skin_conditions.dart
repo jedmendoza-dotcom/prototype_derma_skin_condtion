@@ -1,18 +1,24 @@
 import 'package:flutter/material.dart';
 
 class SkinCondition {
+  final int? conditionId;
+  final String? code;
   final String name;
   final String category;
   final String summary;
   final List<String> signs;
   final IconData icon;
   final Color tint;
+  final String? referenceUrl;
+  final String? referenceSource;
 
   /// Put a photo at this path (see SETUP.md). If it is missing, a gradient
   /// placeholder is shown instead.
   final String imageAsset;
 
   const SkinCondition({
+    this.conditionId,
+    this.code,
     required this.name,
     required this.category,
     required this.summary,
@@ -20,6 +26,8 @@ class SkinCondition {
     required this.icon,
     required this.tint,
     required this.imageAsset,
+    this.referenceUrl,
+    this.referenceSource,
   });
 }
 

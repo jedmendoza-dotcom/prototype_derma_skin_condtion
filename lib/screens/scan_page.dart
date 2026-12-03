@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../core/theme.dart';
 import '../data/scan_options.dart';
 import '../services/scan_service.dart';
+import '../widgets/app_background.dart';
 import 'history_page.dart';
 import 'result_page.dart';
 
@@ -31,11 +32,6 @@ String? _descriptionError(String? v) {
 ///   step 1  symptom form (every answer is required)
 ///   step 2  photo (checked for quality; retake once, then description only)
 ///   step 3  confirmation
-///
-/// Open it from your signed-in home screen:
-///   Navigator.of(context).push(MaterialPageRoute(
-///     builder: (_) => ScanPage(
-///         baseUrl: AuthService.baseUrl, getToken: AuthService.getAccessToken)));
 class ScanPage extends StatefulWidget {
   final String baseUrl;
   final Future<String?> Function() getToken;
@@ -61,6 +57,7 @@ class _ScanPageState extends State<ScanPage> {
   // step 1 answers
   String? _age;
   String? _duration;
+  String? _bodyArea;
   int? _itch;
   bool? _swelling;
   bool? _allergy;
@@ -86,8 +83,6 @@ class _ScanPageState extends State<ScanPage> {
     super.dispose();
   }
 
-  // ---------------------------------------------------------------- helpers
-
   void _scrollTop() {
     if (_scroll.hasClients) {
       _scroll.animateTo(0,
@@ -99,7 +94,6 @@ class _ScanPageState extends State<ScanPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Names of every answer that is still missing or wrong.
   List<String> _missingAnswers() {
     final m = <String>[];
     if (_age == null) m.add('Age');
@@ -117,7 +111,7 @@ class _ScanPageState extends State<ScanPage> {
   }
 
   void _goToPhoto() {
-    final fieldsOk = _formKey.currentState?.validate() ?? true; // paints the red errors
+    final fieldsOk = _formKey.currentState?.validate() ?? true;
     final missing = _missingAnswers();
     if (!fieldsOk || missing.isNotEmpty) {
       setState(() => _problems = missing);
@@ -130,8 +124,6 @@ class _ScanPageState extends State<ScanPage> {
     });
     _scrollTop();
   }
-
-  // ------------------------------------------------------------------ photo
 
   Future<void> _pick(ImageSource source) async {
     try {
@@ -182,6 +174,7 @@ class _ScanPageState extends State<ScanPage> {
       allergyDetails: _allergyCtl.text,
       description: _descCtl.text,
       contactNumber: _contactCtl.text,
+      bodyArea: _bodyArea,
     );
     final r = await _service.submit(form, bytes, _photoName, retakeCount: _retakes);
     if (!mounted) return;
@@ -212,19 +205,15 @@ class _ScanPageState extends State<ScanPage> {
     _toast(r.message ?? 'Something went wrong. Please try again.');
   }
 
-  // ---------------------------------------------------------------- widgets
-
   Widget _card({required Widget child, bool error = false}) {
+    final p = AppColors.of(context);
     return Container(
-      margin: const EdgeInsets.only(bottom: 14),
+      margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: error ? AppColors.danger : AppColors.line,
-          width: error ? 1.6 : 1,
-        ),
+      decoration: fbCardDecoration(
+        context,
+        borderColor: error ? p.danger : p.line,
+        radius: 10,
       ),
       child: child,
     );
@@ -257,11 +246,11 @@ class _ScanPageState extends State<ScanPage> {
     String? body,
   }) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 14),
+      margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: fade(color, .10),
-        borderRadius: BorderRadius.circular(14),
+        color: fade(color, .08),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: fade(color, .45)),
       ),
       child: Row(
@@ -287,8 +276,6 @@ class _ScanPageState extends State<ScanPage> {
     );
   }
 
-  /// A required question shown as a card. The card turns red and shows
-  /// [requiredMsg] when the user tries to continue without answering.
   Widget _fieldCard<T>({
     required String label,
     required T? value,
@@ -316,7 +303,7 @@ class _ScanPageState extends State<ScanPage> {
                     style: const TextStyle(color: AppColors.danger, fontSize: 12.5),
                   ),
                 ),
-              if (extra != null) extra,
+              ?extra,
             ],
           ),
         );
@@ -353,8 +340,6 @@ class _ScanPageState extends State<ScanPage> {
     );
   }
 
-  // ------------------------------------------------------------ step 1: form
-
   List<Widget> _formStep() {
     return [
       if (_problems.isNotEmpty)
@@ -386,6 +371,32 @@ class _ScanPageState extends State<ScanPage> {
                 setState(() => _duration = v);
                 s.didChange(v);
               }),
+            ),
+            _card(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      'Affected body area (optional)',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final a in kBodyAreas)
+                        ChoiceChip(
+                          label: Text(a.label),
+                          selected: _bodyArea == a.code,
+                          onSelected: (sel) => setState(() => _bodyArea = sel ? a.code : null),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
             _fieldCard<int>(
               label: 'How itchy is it? (1 = very mild, 10 = unbearable)',
@@ -493,17 +504,15 @@ class _ScanPageState extends State<ScanPage> {
       ),
       const Padding(
         padding: EdgeInsets.only(bottom: 12),
-        child: Text('* required', style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+        child: Text('* required clinical intake fields', style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
       ),
       FilledButton.icon(
         onPressed: _goToPhoto,
         icon: const Icon(Icons.photo_camera_outlined),
-        label: const Text('Next: take a photo'),
+        label: const Text('Next: Upload skin photo'),
       ),
     ];
   }
-
-  // ------------------------------------------------------------ step 2: photo
 
   List<Widget> _photoStep() {
     final check = _check;
@@ -521,26 +530,33 @@ class _ScanPageState extends State<ScanPage> {
           child: const Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Take a clear photo of the skin problem',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              Row(
+                children: [
+                  Icon(Icons.photo_camera_front_rounded, color: AppColors.primary),
+                  SizedBox(width: 8),
+                  Text('Photo capture guidelines',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                ],
+              ),
               SizedBox(height: 10),
-              Text('- Use daylight or a bright room, no flash.\n'
-                  '- Hold the phone steady and tap the skin to focus.\n'
-                  '- Fill the picture with the affected area, about 10-15 cm away.\n'
-                  '- Do not include your face unless the problem is on your face.',
-                  style: TextStyle(height: 1.6)),
+              Text(
+                '• Use daylight or a bright room without flash.\n'
+                '• Hold the camera steady and tap the skin area to focus.\n'
+                '• Frame the affected area clearly, about 10–15 cm away.\n'
+                '• Do not include your face unless the condition is on your face.',
+                style: TextStyle(height: 1.6, fontSize: 14),
+              ),
             ],
           ),
         ),
       if (_photo != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: SizedBox(
-              height: 260,
-              child: Image.memory(_photo!, fit: BoxFit.cover),
-            ),
+        Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          decoration: fbCardDecoration(context, radius: 10),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            height: 260,
+            child: Image.memory(_photo!, fit: BoxFit.cover),
           ),
         ),
       if (_checking)
@@ -549,7 +565,7 @@ class _ScanPageState extends State<ScanPage> {
             children: [
               LinearProgressIndicator(),
               SizedBox(height: 10),
-              Text('Checking the photo quality...'),
+              Text('Analyzing photo clarity and lighting...'),
             ],
           ),
         ),
@@ -558,47 +574,59 @@ class _ScanPageState extends State<ScanPage> {
           color: AppColors.warning,
           icon: Icons.wifi_off,
           title: 'Could not check the photo',
-          body: check!.error,
+          body: check.error,
         ),
       if (good)
         _banner(
           color: AppColors.success,
           icon: Icons.check_circle_outline,
-          title: 'The photo looks good',
-          body: 'It will be used together with your answers.',
+          title: 'Photo quality verified',
+          body: 'This image will be analyzed together with your symptom intake.',
         ),
       if (mustRetake)
         _banner(
           color: AppColors.warning,
           icon: Icons.camera_alt_outlined,
           title: 'Please retake the photo',
-          body: check!.message,
+          body: check.message,
         ),
       if (canFallback)
         _banner(
           color: AppColors.primary,
           icon: Icons.info_outline,
-          title: 'We still cannot see this photo clearly',
-          body: 'You can try one more photo, or continue with your description only. '
-              'Your result will be less certain, so please see a doctor if you are worried.',
+          title: 'Photo still unclear',
+          body: 'You can try another photo, or continue using your symptom description only. '
+              'Please consult a doctor if you are concerned.',
         ),
       if (_photo == null || mustRetake)
-        FilledButton.icon(
-          onPressed: () => _pick(ImageSource.camera),
-          icon: const Icon(Icons.photo_camera),
-          label: Text(_photo == null ? 'Take photo' : 'Retake photo'),
+        Semantics(
+          button: true,
+          label: _photo == null ? 'Take lesion photo with camera' : 'Retake lesion photo',
+          child: FilledButton.icon(
+            onPressed: () => _pick(ImageSource.camera),
+            icon: const Icon(Icons.photo_camera),
+            label: Text(_photo == null ? 'Take photo' : 'Retake photo'),
+          ),
         )
       else
-        OutlinedButton.icon(
-          onPressed: () => _pick(ImageSource.camera),
-          icon: const Icon(Icons.photo_camera_outlined),
-          label: const Text('Retake photo'),
+        Semantics(
+          button: true,
+          label: 'Retake lesion photo',
+          child: OutlinedButton.icon(
+            onPressed: () => _pick(ImageSource.camera),
+            icon: const Icon(Icons.photo_camera_outlined),
+            label: const Text('Retake photo'),
+          ),
         ),
       const SizedBox(height: 10),
-      OutlinedButton.icon(
-        onPressed: () => _pick(ImageSource.gallery),
-        icon: const Icon(Icons.photo_library_outlined),
-        label: const Text('Choose from gallery'),
+      Semantics(
+        button: true,
+        label: 'Choose lesion photo from device gallery',
+        child: OutlinedButton.icon(
+          onPressed: () => _pick(ImageSource.gallery),
+          icon: const Icon(Icons.photo_library_outlined),
+          label: const Text('Choose from gallery'),
+        ),
       ),
       if (checkFailed && _photo != null) ...[
         const SizedBox(height: 10),
@@ -608,26 +636,30 @@ class _ScanPageState extends State<ScanPage> {
           label: const Text('Check the photo again'),
         ),
       ],
-      const SizedBox(height: 18),
-      FilledButton(
-        onPressed: canSubmit ? _submit : null,
-        child: _submitting
-            ? const SizedBox(
-                height: 22,
-                width: 22,
-                child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
-              )
-            : Text(canFallback ? 'Continue with description only' : 'Submit screening'),
+      const SizedBox(height: 16),
+      Semantics(
+        button: true,
+        enabled: canSubmit,
+        label: canFallback ? 'Submit screening with description only' : 'Submit skin screening',
+        child: FilledButton(
+          onPressed: canSubmit ? _submit : null,
+          style: FilledButton.styleFrom(backgroundColor: AppColors.greenAction),
+          child: _submitting
+              ? const SizedBox(
+                  height: 22,
+                  width: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
+                )
+              : Text(canFallback ? 'Submit with description only' : 'Submit screening'),
+        ),
       ),
       const SizedBox(height: 6),
       TextButton(
         onPressed: _submitting ? null : () => setState(() => _step = _Step.form),
-        child: const Text('Back to my answers'),
+        child: const Text('Back to symptom answers'),
       ),
     ];
   }
-
-  // ----------------------------------------------------------- step 3: done
 
   List<Widget> _doneStep() {
     final r = _result;
@@ -636,45 +668,68 @@ class _ScanPageState extends State<ScanPage> {
         child: Column(
           children: [
             const SizedBox(height: 8),
-            const Icon(Icons.check_circle, size: 64, color: AppColors.success),
-            const SizedBox(height: 12),
+            Container(
+              width: 68,
+              height: 68,
+              decoration: BoxDecoration(
+                color: fade(AppColors.success, 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.check_circle_rounded, size: 46, color: AppColors.success),
+            ),
+            const SizedBox(height: 14),
             const Text('Screening received',
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
             const SizedBox(height: 8),
             Text(r?.message ?? '', textAlign: TextAlign.center, style: const TextStyle(height: 1.5)),
             if (r?.scanId != null) ...[
               const SizedBox(height: 8),
-              Text('Reference no. ${r!.scanId}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  color: AppColors.primarySoft,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  'Reference no. ${r!.scanId}',
+                  style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
+              ),
             ],
             const SizedBox(height: 14),
             const Text(
-              'This is a screening, not a diagnosis. If the problem gets worse or you '
-              'are worried, please see a doctor.',
+              'This is an AI-assisted screening, not a diagnosis. If symptoms worsen or you '
+              'are worried, please consult a licensed physician.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.muted, fontSize: 13, height: 1.5),
             ),
             const SizedBox(height: 18),
             if (r?.scanId != null) ...[
-              FilledButton.icon(
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => ResultPage(
-                      scanId: r!.scanId!, baseUrl: widget.baseUrl, getToken: widget.getToken),
-                )),
-                icon: const Icon(Icons.assignment_turned_in_outlined),
-                label: const Text('View result'),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => ResultPage(
+                        scanId: r!.scanId!, baseUrl: widget.baseUrl, getToken: widget.getToken),
+                  )),
+                  icon: const Icon(Icons.assignment_turned_in_outlined),
+                  label: const Text('View Clinical Result'),
+                ),
               ),
               const SizedBox(height: 8),
             ],
-            OutlinedButton(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => HistoryPage(baseUrl: widget.baseUrl, getToken: widget.getToken),
-              )),
-              child: const Text('My results and history'),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => HistoryPage(baseUrl: widget.baseUrl, getToken: widget.getToken),
+                )),
+                child: const Text('My Screening Records'),
+              ),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Done'),
+              child: const Text('Back to Portal'),
             ),
           ],
         ),
@@ -682,39 +737,51 @@ class _ScanPageState extends State<ScanPage> {
     ];
   }
 
-  // ------------------------------------------------------------------- build
-
   Widget _progress() {
+    final p = AppColors.of(context);
     final index = _step == _Step.form ? 0 : 1;
-    const titles = ['Your symptoms', 'Photo'];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            for (var i = 0; i < 2; i++)
-              Expanded(
-                child: Container(
-                  height: 6,
-                  margin: EdgeInsets.only(right: i == 0 ? 6 : 0),
-                  decoration: BoxDecoration(
-                    color: i <= index ? AppColors.primary : AppColors.line,
-                    borderRadius: BorderRadius.circular(3),
+    const titles = ['Symptom Intake', 'Skin Photo Check'];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: fbCardDecoration(context, radius: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.local_hospital_rounded, size: 18, color: p.primary),
+              const SizedBox(width: 8),
+              Text(
+                'Step ${index + 1} of 2 · ${titles[index]}',
+                style: TextStyle(color: p.ink, fontWeight: FontWeight.w800, fontSize: 14),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (var i = 0; i < 2; i++)
+                Expanded(
+                  child: Container(
+                    height: 6,
+                    margin: EdgeInsets.only(right: i == 0 ? 6 : 0),
+                    decoration: BoxDecoration(
+                      color: i <= index ? p.primary : p.line,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
                   ),
                 ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text('Step ${index + 1} of 2: ${titles[index]}',
-            style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 14),
-      ],
+            ],
+          ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final List<Widget> content;
     switch (_step) {
       case _Step.form:
@@ -729,26 +796,26 @@ class _ScanPageState extends State<ScanPage> {
     }
 
     return Scaffold(
-      backgroundColor: AppColors.bg,
+      backgroundColor: p.bg,
       appBar: AppBar(
-        title: const Text('Skin screening'),
-        backgroundColor: Colors.white,
-        foregroundColor: AppColors.ink,
-        surfaceTintColor: Colors.transparent,
+        title: const Text('Clinical Skin Screening', style: TextStyle(fontWeight: FontWeight.w800)),
       ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: SingleChildScrollView(
-              controller: _scroll,
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_step != _Step.done) _progress(),
-                  ...content,
-                ],
+      body: AppBackground(
+        asset: 'assets/images/bg_screening.png',
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: SingleChildScrollView(
+                controller: _scroll,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_step != _Step.done) _progress(),
+                    ...content,
+                  ],
+                ),
               ),
             ),
           ),

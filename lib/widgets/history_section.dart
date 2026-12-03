@@ -5,14 +5,19 @@ import '../screens/history_page.dart';
 import '../screens/result_page.dart';
 import '../services/result_service.dart';
 
-/// Dashboard block for the home page: totals + the latest 3 screenings + "View all".
-/// Put it in the home page column, only when the user is signed in.
+/// Feed block for the home portal: totals + the latest 3 screenings + "View all".
 /// Change [refreshTick] (e.g. after a new screening) to make it reload.
 class HistorySection extends StatefulWidget {
   final String baseUrl;
   final Future<String?> Function() getToken;
   final int refreshTick;
-  const HistorySection({super.key, required this.baseUrl, required this.getToken, this.refreshTick = 0});
+
+  const HistorySection({
+    super.key,
+    required this.baseUrl,
+    required this.getToken,
+    this.refreshTick = 0,
+  });
 
   @override
   State<HistorySection> createState() => _HistorySectionState();
@@ -50,11 +55,16 @@ class _HistorySectionState extends State<HistorySection> {
     });
   }
 
-  void _openAll() => Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => HistoryPage(baseUrl: widget.baseUrl, getToken: widget.getToken)));
+  Future<void> _openAll() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => HistoryPage(baseUrl: widget.baseUrl, getToken: widget.getToken),
+    ));
+    if (mounted) _load();
+  }
 
   void _open(RecordItem it) => Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => ResultPage(scanId: it.scanId, baseUrl: widget.baseUrl, getToken: widget.getToken)));
+        builder: (_) => ResultPage(scanId: it.scanId, baseUrl: widget.baseUrl, getToken: widget.getToken),
+      ));
 
   void _snack(String m) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -86,62 +96,116 @@ class _HistorySectionState extends State<HistorySection> {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final s = HistoryStats.from(_items);
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1000),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              const Icon(Icons.assignment_turned_in_outlined, color: AppColors.primary),
-              const SizedBox(width: 8),
-              const Expanded(
-                  child: Text('My results and history',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.ink))),
-              IconButton(tooltip: 'Refresh', onPressed: _load, icon: const Icon(Icons.refresh)),
-              TextButton(onPressed: _openAll, child: const Text('View all')),
-            ]),
-            const SizedBox(height: 8),
-            if (_loading)
-              const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
-            else if (_error != null)
-              Text(_error!, style: const TextStyle(color: AppColors.danger))
-            else ...[
-              Wrap(spacing: 10, runSpacing: 10, children: [
-                _chip(Icons.history, '${s.total} screenings'),
-                _chip(Icons.event_outlined, 'Last: ${s.lastDate}'),
-                if (s.mostCommon != null) _chip(Icons.biotech_outlined, 'Most common: ${s.mostCommon}'),
-              ]),
-              const SizedBox(height: 12),
-              if (_items.isEmpty)
-                const Text('No screenings yet. Tap "Start screening" to begin.',
-                    style: TextStyle(color: AppColors.muted))
-              else
-                for (final it in _items.take(3)) ...[
-                  HistoryTile(
-                    item: it,
-                    onOpen: () => _open(it),
-                    onEditNote: () => _editNote(it),
-                    onDelete: () => _delete(it),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          decoration: fbCardDecoration(context, radius: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: p.primarySoft,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(Icons.assignment_turned_in_rounded, color: p.primary, size: 18),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Recent Screening Activity',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.ink),
+                        ),
+                        Text(
+                          'Your personal dermatology triage timeline',
+                          style: TextStyle(fontSize: 12, color: p.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(tooltip: 'Refresh', onPressed: _load, icon: const Icon(Icons.refresh_rounded, size: 20)),
+                  TextButton(onPressed: _openAll, child: const Text('See all', style: TextStyle(fontWeight: FontWeight.w700))),
                 ],
+              ),
+              if (!_loading && _error == null) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _chip(context, Icons.history_rounded, '${s.total} screenings'),
+                    _chip(context, Icons.event_outlined, 'Last: ${s.lastDate}'),
+                    if (s.mostCommon != null) _chip(context, Icons.biotech_outlined, 'Top: ${s.mostCommon}'),
+                  ],
+                ),
+              ],
             ],
-          ]),
+          ),
         ),
-      ),
+        const SizedBox(height: 12),
+        if (_loading)
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: fbCardDecoration(context, radius: 10),
+            child: const Center(child: CircularProgressIndicator()),
+          )
+        else if (_error != null)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: fbCardDecoration(context, radius: 10, borderColor: p.danger),
+            child: Text(_error!, style: TextStyle(color: p.danger)),
+          )
+        else if (_items.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: fbCardDecoration(context, radius: 10),
+            child: Text(
+              'No screenings yet. Use the composer above to upload a skin photo and start your first check.',
+              style: TextStyle(color: p.muted),
+            ),
+          )
+        else
+          for (final it in _items.take(3)) ...[
+            HistoryTile(
+              item: it,
+              onOpen: () => _open(it),
+              onEditNote: () => _editNote(it),
+              onDelete: () => _delete(it),
+            ),
+            const SizedBox(height: 12),
+          ],
+      ],
     );
   }
 
-  Widget _chip(IconData i, String t) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-            color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppColors.line)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(i, size: 16, color: AppColors.primary),
+  Widget _chip(BuildContext context, IconData i, String t) {
+    final p = AppColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: p.bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: p.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(i, size: 15, color: p.primary),
           const SizedBox(width: 6),
-          Text(t, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-        ]),
-      );
+          Text(t, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
 }
